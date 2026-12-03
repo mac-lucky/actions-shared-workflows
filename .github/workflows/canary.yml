@@ -148,7 +148,8 @@ jobs:
 
   # The release notes every caller's release job writes: notes.sh and
   # cliff.toml against a fixture repo with a known expected output, with the
-  # git-cliff pin the action installs. Runs on every PR, pin change or not.
+  # git-cliff pin the action installs. Runs on every PR, pin change or not;
+  # it is the gate the preset's lint tools PR automerges behind for git-cliff.
   release-notes:
     name: release notes fixture
     runs-on: ubuntu-latest

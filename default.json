@@ -249,16 +249,38 @@
       "automerge": false
     },
     {
-      "description": "Lint and release-note tools the fleet's gates run: zizmor (both reusables repos and forgejo-fleet-ops), hadolint and git-cliff (one script each here, which the Forgejo jobs fetch, so one pin serves both forges), kube-score (Kubernetes) and tflint (infra-ci). A new release can add rules that turn every caller red at once, or change what the release notes say, so the pins get their own PR and wait for a person",
+      "description": "Lint and release-note tools the fleet's gates run: zizmor (both reusables repos, forgejo-fleet-ops and Kubernetes), git-cliff (one script here, which the Forgejo jobs fetch, so one pin serves both forges), kube-score (Kubernetes) and tflint (infra-ci). A new release can add rules that turn every caller red at once, or change what the release notes say, so the pins get their own PR, which waits for a person unless the next rule's gate covers it",
       "matchPackageNames": [
         "zizmor",
-        "hadolint/hadolint",
         "orhun/git-cliff",
         "zegl/kube-score",
         "terraform-linters/tflint"
       ],
       "groupName": "lint tools",
       "groupSlug": "lint-tools",
+      "automerge": false
+    },
+    {
+      "description": "In the three fleet repos a required check runs the new version over the inputs the old one passed, so a green lint tools PR automerges there: actions-shared-workflows (the zizmor job lints this repo with the new zizmor; canary.yml's release-notes fixture pins git-cliff's output byte for byte), forgejo-shared-workflows (lint's zizmor step over this repo) and forgejo-fleet-ops (ci's zizmor-canary runs the weekly scan of every repo on both forges with the old and the new zizmor and fails on any finding only the new one reports). Another repo with these pins opts in through its own config once it has such a gate. Majors stay manual",
+      "matchPackageNames": [
+        "zizmor",
+        "orhun/git-cliff",
+        "zegl/kube-score",
+        "terraform-linters/tflint"
+      ],
+      "matchRepositories": [
+        "mac-lucky/actions-shared-workflows",
+        "mac-lucky/forgejo-shared-workflows",
+        "mac-lucky/forgejo-fleet-ops"
+      ],
+      "matchUpdateTypes": ["minor", "patch"],
+      "automerge": true
+    },
+    {
+      "description": "hadolint waits for a person, in its own PR so a pending bump does not hold lint tools back: run-hadolint.sh lints every caller's Dockerfile on both forges, most of them in private Forgejo repos that no check on a GitHub PR here can read, so no gate runs the new version over the inputs the old one passed. It releases a few times a year",
+      "matchPackageNames": ["hadolint/hadolint"],
+      "groupName": "hadolint",
+      "groupSlug": "hadolint",
       "automerge": false
     },
     {
