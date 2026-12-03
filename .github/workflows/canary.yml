@@ -169,9 +169,24 @@ jobs:
           GIT_CLIFF: ${{ steps.git-cliff.outputs.path }}
         run: scripts/test-release-notes.sh
 
+  # The dependency-only gate both forges' auto-tag reusables fetch from
+  # master: its rules and tag logic on throwaway repos.
+  release-gate:
+    name: deps-only gate test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Run the gate test
+        run: python3 release/deps-only-gate_test.py
+
   all-checks:
     name: All checks passed
-    needs: [canary, release-notes]
+    needs: [canary, release-notes, release-gate]
     if: always()
     runs-on: ubuntu-latest
     steps:

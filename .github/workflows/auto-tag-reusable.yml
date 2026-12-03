@@ -6,7 +6,9 @@ name: Reusable Auto Tag Workflow
 # then triggers the caller's own release build. Refs pushed with github.token
 # do not trigger workflows, so the tag is pushed with a GitHub App installation
 # token (CI_APP_CLIENT_ID + CI_APP_PRIVATE_KEY) or, for a caller without the
-# App, a PAT (TAG_PUSH_TOKEN). The App wins when both are set.
+# App, a PAT (TAG_PUSH_TOKEN). The App wins when both are set. rollback mode
+# also opens a PR and turns on auto-merge: the App needs Pull requests write
+# there, and the repository needs auto-merge allowed.
 
 on:
   workflow_call:
@@ -17,6 +19,19 @@ on:
           that tag already exists (rebuild of the same upstream version).
           patch: bump the patch component of the newest v* tag (v0.1.0 when no
           tag exists yet).
+          The four modes below run release/deps-only-gate.py (fetched from
+          master) and need `deps`. On a PR or another branch rc and deps do
+          nothing, promote and rollback fail.
+          rc: when everything since the newest stable vX.Y.Z is a dependency
+          bump, tag the release candidate vX.Y.(Z+1)-rc.N at HEAD.
+          deps: the same check, then tag vX.Y.(Z+1) at HEAD.
+          promote: tag vX.Y.(Z+1) on the commit of rc_tag, which must be its
+          newest candidate and still pass the check, with no .release-hold
+          on the default branch.
+          rollback: rollback_of must be the newest stable tag and released by
+          rc/promote or deps; tag the next patch on the release before it and
+          open a self-merging PR that restores that release's dependencies
+          and adds .release-hold.
         required: true
         type: string
       arg_name:
@@ -39,6 +54,32 @@ on:
         required: false
         type: string
         default: ''
+      deps:
+        description: >-
+          rc, deps, promote and rollback: the dependency inputs, space-separated
+          paths (go.mod go.sum Dockerfile). The gate script says what may
+          change in each.
+        required: false
+        type: string
+        default: ''
+      ignore:
+        description: >-
+          rc, deps and promote: space-separated globs of paths that never
+          reach the image (**/*.md docs/**); see the gate script for the glob
+          rules. Any other changed path holds the release.
+        required: false
+        type: string
+        default: ''
+      rc_tag:
+        description: 'promote: the release candidate to promote (<prefix>vX.Y.Z-rc.N)'
+        required: false
+        type: string
+        default: ''
+      rollback_of:
+        description: 'rollback: the automatic release to roll back (<prefix>vX.Y.Z)'
+        required: false
+        type: string
+        default: ''
     secrets:
       CI_APP_CLIENT_ID:
         description: 'Client ID of a GitHub App installed on the caller with Contents and Workflows read and write'
@@ -56,6 +97,9 @@ permissions:
 jobs:
   tag:
     name: Create release tag
+    # rc and deps ride the caller's CI workflow, so a PR or another branch
+    # skips them here and the caller needs no `if:`.
+    if: ${{ (inputs.mode != 'rc' && inputs.mode != 'deps') || github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -95,6 +139,8 @@ jobs:
           # tagged commit carries (say, master moved on with a workflow change)
           # unless the token may write workflows.
           permission-workflows: write
+          # rollback opens a PR; an empty value requests nothing.
+          permission-pull-requests: ${{ inputs.mode == 'rollback' && 'write' || '' }}
 
       - name: Checkout code
         # zizmor: ignore[artipacked] the tag push below authenticates with this persisted token
@@ -104,6 +150,7 @@ jobs:
           token: ${{ steps.app.outputs.token || secrets.TAG_PUSH_TOKEN }}
 
       - name: Compute and push tag
+        if: ${{ !contains(fromJSON('["rc", "deps", "promote", "rollback"]'), inputs.mode) }}
         env:
           MODE: ${{ inputs.mode }}
           ARG_NAME: ${{ inputs.arg_name }}
@@ -213,4 +260,127 @@ jobs:
             git tag -a "$TAG" -m "$TAG"
             git push origin "refs/tags/${TAG}"
           fi
+          echo "Pushed ${TAG}"
+
+      # rc, deps, promote and rollback: the dependency-only releases. The gate
+      # (release/deps-only-gate.py, one copy for both forges) decides; this
+      # step only tags what it allows. A rejected push fails the run: callers
+      # serialise these runs with a concurrency group.
+      - name: Gate and push release tag
+        if: ${{ contains(fromJSON('["rc", "deps", "promote", "rollback"]'), inputs.mode) }}
+        env:
+          MODE: ${{ inputs.mode }}
+          PREFIX: ${{ inputs.tag_prefix }}
+          DEPS: ${{ inputs.deps }}
+          IGNORE: ${{ inputs.ignore }}
+          RC_TAG: ${{ inputs.rc_tag }}
+          ROLLBACK_OF: ${{ inputs.rollback_of }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ steps.app.outputs.token || secrets.TAG_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ -n "$PREFIX" ] && ! [[ "$PREFIX" =~ ^[a-z0-9][a-z0-9-]*/$ ]]; then
+            echo "::error::tag_prefix '$PREFIX' must be lowercase letters, digits and dashes ending in a slash"
+            exit 1
+          fi
+          # rc and deps reach this only from the default branch (the job's
+          # if); promote and rollback are dispatched and refuse any other ref.
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$GITHUB_REF" != "refs/heads/${DEFAULT_BRANCH}" ]; then
+            echo "::error::$MODE tags from the default branch only, and this run is on ${GITHUB_REF}"
+            exit 1
+          fi
+          if [ -z "$DEPS" ]; then
+            echo "::error::$MODE needs the deps input"
+            exit 1
+          fi
+          curl -sSfL --retry 3 --retry-all-errors --retry-max-time 60 --connect-timeout 10 --max-time 30 \
+            -o "$RUNNER_TEMP/deps-only-gate.py" \
+            https://raw.githubusercontent.com/mac-lucky/actions-shared-workflows/master/release/deps-only-gate.py
+          # The gate prints its reasons on stderr and key=value lines on stdout.
+          gate() { python3 "$RUNNER_TEMP/deps-only-gate.py" --prefix "${PREFIX}v" --deps "$DEPS" --ignore "$IGNORE" "$@"; }
+          val() { printf '%s\n' "$OUT" | sed -n "s/^$1=//p"; }
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          case "$MODE" in
+            rc)
+              if [ -n "$(git tag --points-at HEAD --list "${PREFIX}v*-rc.*")" ]; then
+                echo "HEAD already carries a release candidate; nothing to do"
+                exit 0
+              fi
+              OUT=$(gate)
+              TAG=$(val rc)
+              if [ "$(val deps_only)" != true ] || [ -z "$TAG" ]; then
+                echo "No release candidate to cut"
+                exit 0
+              fi
+              git tag -a "$TAG" -m "$TAG"
+              ;;
+            deps)
+              OUT=$(gate)
+              if [ "$(val deps_only)" != true ]; then
+                echo "Not a dependency-only change; nothing to release"
+                exit 0
+              fi
+              TAG=$(val next)
+              git tag -a "$TAG" -m "$TAG" -m "auto-release: deps-only"
+              ;;
+            promote)
+              if ! [[ "$RC_TAG" =~ ^${PREFIX}v[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]] \
+                || ! git rev-parse -q --verify "refs/tags/${RC_TAG}" > /dev/null; then
+                echo "::error::rc_tag '${RC_TAG}' is not a release candidate tag of this repository"
+                exit 1
+              fi
+              OUT=$(gate --at "$RC_TAG" --hold-at HEAD)
+              TAG=$(val next)
+              if [ "$(val newest_rc)" != "$RC_TAG" ] || [ "$(val deps_only)" != true ]; then
+                echo "::error::${RC_TAG} may not be promoted: the newest candidate for ${TAG:-the next release} is '$(val newest_rc)', dependency-only: $(val deps_only)"
+                exit 1
+              fi
+              git tag -a "$TAG" -m "$TAG" -m "promoted-from: ${RC_TAG}" "${RC_TAG}^{commit}"
+              ;;
+            rollback)
+              if ! [[ "$ROLLBACK_OF" =~ ^${PREFIX}v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+                echo "::error::rollback_of '${ROLLBACK_OF}' is not a ${PREFIX}vX.Y.Z tag"
+                exit 1
+              fi
+              OUT=$(gate --rollback-of "$ROLLBACK_OF")
+              if [ "$(val rollback)" != true ]; then
+                echo "::error::${ROLLBACK_OF} may not be rolled back automatically"
+                exit 1
+              fi
+              GOOD=$(val good)
+              TAG=$(val next)
+              RESTORE=$(val restore)
+              git tag -a "$TAG" -m "$TAG" -m "rollback-of: ${ROLLBACK_OF}" "${GOOD}^{commit}"
+              git push origin "refs/tags/${TAG}"
+              echo "Pushed ${TAG} on ${GOOD}"
+              # The default branch gets the same dependencies back, behind a
+              # hold, through a PR that merges itself once its checks pass.
+              BRANCH="rollback/${ROLLBACK_OF}"
+              for f in $RESTORE; do
+                if git cat-file -e "${GOOD}:${f}" 2> /dev/null; then
+                  git checkout "$GOOD" -- "$f"
+                else
+                  git rm -q -- "$f"
+                fi
+              done
+              {
+                echo "Automatic release ${ROLLBACK_OF} was rolled back: ${TAG} serves the content of ${GOOD}."
+                echo "Restored from ${GOOD}: ${RESTORE:-nothing}."
+                echo "Nothing is released automatically while this file is on ${DEFAULT_BRANCH},"
+                echo "and the first release after it is cut by hand."
+                echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+              } > .release-hold
+              git add -- .release-hold
+              git commit -q -m "fix(release): roll back the dependencies of ${ROLLBACK_OF}"
+              git push origin "HEAD:refs/heads/${BRANCH}"
+              gh pr create --base "$DEFAULT_BRANCH" --head "$BRANCH" \
+                --title "fix(release): roll back the dependencies of ${ROLLBACK_OF}" --body-file .release-hold
+              METHOD=$(gh repo view --json squashMergeAllowed,mergeCommitAllowed \
+                --jq 'if .squashMergeAllowed then "squash" elif .mergeCommitAllowed then "merge" else "rebase" end')
+              gh pr merge "$BRANCH" --auto "--${METHOD}"
+              exit 0
+              ;;
+          esac
+          git push origin "refs/tags/${TAG}"
           echo "Pushed ${TAG}"

@@ -1165,12 +1165,17 @@ jobs:
               gh release upload "${GITHUB_REF_NAME}" $ASSETS --clobber
             fi
           else
+            # A suffixed version (vX.Y.Z-rc.N) is a prerelease, as on GHCR,
+            # where it never moves latest: it must not become the repo's
+            # Latest release either.
+            PRERELEASE=""
+            case "${GITHUB_REF_NAME##*/}" in *-*) PRERELEASE="--prerelease" ;; esac
             # shellcheck disable=SC2086
             gh release create "${GITHUB_REF_NAME}" \
               --verify-tag \
               --title "${GITHUB_REF_NAME}" \
               --notes-file release-notes.md \
-              $ASSETS
+              $PRERELEASE $ASSETS
           fi
 
   # Job 11: the single status check a branch ruleset should require.

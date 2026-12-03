@@ -25,15 +25,17 @@ FIRST_RELEASE_PATH="${FIRST_RELEASE_PATH:-commits}"
 # tag: repos that carry legacy tags numbered above the new release line (e.g.
 # pushward-server's vX.Y.Z-bN app-build markers) would otherwise get a wrong
 # range forever. Fall back to the version sort only when ancestry finds nothing
-# (e.g. the tag sits on a rewritten branch).
+# (e.g. the tag sits on a rewritten branch). Release candidates (vX.Y.Z-rc.N)
+# are never the previous tag: a release promoted from its candidate lists
+# everything since the last release, and so does each candidate.
 PREFIX=""
 if [[ "$TAG" == */* ]]; then
   PREFIX="${TAG%/*}/"
 fi
 
-PREV=$(git describe --tags --abbrev=0 --match "${PREFIX}v*" --exclude "$TAG" "${TAG}^" 2>/dev/null || true)
+PREV=$(git describe --tags --abbrev=0 --match "${PREFIX}v*" --exclude "$TAG" --exclude "${PREFIX}v*-rc*" "${TAG}^" 2>/dev/null || true)
 if [ -z "$PREV" ]; then
-  PREV=$(git tag --list "${PREFIX}v*" --sort=-version:refname | grep -Fxv "$TAG" | head -n1 || true)
+  PREV=$(git tag --list "${PREFIX}v*" --sort=-version:refname | grep -Fxv "$TAG" | grep -Ev -- '-rc[^/]*$' | head -n1 || true)
 fi
 {
   echo "previous_tag=${PREV}"

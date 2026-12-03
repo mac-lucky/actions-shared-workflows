@@ -209,6 +209,22 @@ Full changelog: https://git.example.com/mac-lucky/fixture/compare/relay/v1.1.0..
 base_url=""
 first_path=""
 
+# Release candidates are never the previous tag: the release promoted from
+# one lists everything since the last release.
+commit api/r.go "fix(api): first candidate fix"
+tag v1.1.1-rc.1
+commit api/s.go "fix(api): second candidate fix"
+tag v1.1.1-rc.2
+tag v1.1.1
+
+check "promoted from a candidate" v1.1.1 "./api" '## Fixes
+
+- api: second candidate fix (6f61c7f)
+- api: first candidate fix (93c2f04)
+
+Full changelog: https://github.com/mac-lucky/fixture/compare/v1.1.0...v1.1.1
+'
+
 # A glob would mean something else to git-cliff than to git log.
 if TAG=relay/v1.1.0 PATH_FILTER="./relay/*.go" OUTPUT_FILE="$work/notes.md" bash "$notes" > /dev/null 2>&1; then
   echo "FAIL glob path filter accepted"
