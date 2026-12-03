@@ -221,15 +221,6 @@
       "automerge": true
     },
     {
-      "description": "The same pins in the Forgejo python-cicd wait for a person: python-cicd has no caller on that forge, so no Forgejo canary leg runs ruff and a green PR there has not linted anything with the new version",
-      "matchManagers": ["custom.regex"],
-      "matchFileNames": [".forgejo/workflows/python-cicd-reusable.yml"],
-      "matchDepNames": ["ruff", "bandit"],
-      "groupName": "python analysis tools",
-      "groupSlug": "python-analysis-tools",
-      "automerge": false
-    },
-    {
       "description": "Majors never automerge, canary or not: a new major of ruff or bandit waits for a person on both forges",
       "matchManagers": ["custom.regex"],
       "matchDepNames": ["ruff", "bandit"],
