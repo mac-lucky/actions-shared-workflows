@@ -5,6 +5,11 @@
     {
       "matchPackageNames": ["*"],
       "automerge": false
+    },
+    {
+      "description": "A lock file maintenance update has no package name, so the rule above never matches it and the main preset's lockFileMaintenance automerge would win",
+      "matchUpdateTypes": ["lockFileMaintenance"],
+      "automerge": false
     }
   ]
 }

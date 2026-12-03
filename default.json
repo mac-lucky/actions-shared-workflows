@@ -117,6 +117,10 @@
   "prConcurrentLimit": 5,
   "prHourlyLimit": 0,
   "rebaseWhen": "conflicted",
+  "lockFileMaintenance": {
+    "description": "Once a month: the first Monday, 01:00-06:59, which the Monday 04:xx runs of both Renovate workflows land in. Renovate ANDs a restricted day-of-month with a restricted day-of-week, so 1-7 plus 1 is the first Monday only. Renovate's default window (before 04:00 Monday) stopped matching any run on 2026-11-12, and lock refreshes stopped with it",
+    "schedule": ["* 1-6 1-7 * 1"]
+  },
   "osvVulnerabilityAlerts": true,
   "vulnerabilityAlerts": {
     "description": "Raise a PR the moment osv.dev reports a CVE in something we depend on, instead of waiting for the CI that scans for it to go red. osvVulnerabilityAlerts is the half that works on both forges: GitHub's own alert feed needs the Dependabot API, which Forgejo does not serve, while osv.dev is queried directly and needs no forge support at all. The rules osv.dev produces are appended after everything below and carry a force block, so they reach a dependency an earlier rule disabled - which is the point, since the gomod manager disables indirect requirements by default and a vulnerable indirect is exactly what govulncheck fails a build over. Left ungrouped and out of the daily batch on purpose: a security bump that shares a PR with thirty routine ones cannot be merged any faster than the slowest of them",
@@ -163,11 +167,29 @@
       "minimumReleaseAge": null
     },
     {
-      "description": "Automerge safe update types, pre-1.0 minor bumps included, batched into one PR per repo so each run's updates clear in a single green run. Renovate only arms the merge once it sees the branch already green, so rebaseWhen stays off auto: a rebase on every base-branch move restarts CI and burns that run",
+      "description": "Automerge safe update types, pre-1.0 minor bumps included, batched into one PR per repo so each run's updates clear in a single green run. Renovate only arms the merge once it sees the branch already green, so rebaseWhen stays off auto: a rebase on every base-branch move restarts CI and burns that run. The batch is created once a week, Monday 01:00-06:59 (UTC unless a repo sets a timezone; Europe/Warsaw still holds both Monday 04:xx runs), because a new batch every run was hundreds of PRs a month that each needed a green CI run. updateNotScheduled stays at its default, so the later runs of the week still rebase and automerge an open batch. Rules below that set a groupName without a schedule inherit this window",
       "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest"],
       "groupName": "all non-major dependencies",
       "groupSlug": "all-minor-patch",
+      "schedule": ["* 1-6 * * 1"],
       "automerge": true
+    },
+    {
+      "description": "Go point releases and golang image digests leave the weekly batch and land on any run: they carry the stdlib fixes the Grype gates fail on (the cooldown rule above says why). Same matchers as that rule, so a new Go minor still rides the weekly batch",
+      "matchDatasources": ["golang-version", "docker", "github-tags", "github-releases"],
+      "matchPackageNames": [
+        "go",
+        "golang",
+        "golang/go",
+        "actions/go-versions",
+        "docker.io/golang",
+        "docker.io/library/golang",
+        "library/golang"
+      ],
+      "matchUpdateTypes": ["patch", "digest"],
+      "groupName": "go toolchain",
+      "groupSlug": "go-toolchain",
+      "schedule": ["at any time"]
     },
     {
       "description": "Renovate itself publishes several releases a day, and the 7-day hold is a sliding window, so a new version matures on almost every run: the npm pin here (renovate-config-validator in actionlint.yml) merged 7 times in two days, each a push to master and so a deploy to every caller, and the image pin in forgejo-fleet-ops rewrote its branch on every run. One window a week, Monday 01:00-05:59 UTC (the preset sets no timezone), which the 04:15 and 04:45 Renovate runs land in. Its own group, so the window does not hold the rest of the batch back",
@@ -246,7 +268,7 @@
       "pinDigests": false
     },
     {
-      "description": "Lockfile refreshes stay in their own PR. Grouped with the rest, one unresolvable peer dependency would block every unrelated bump in the batch",
+      "description": "Lockfile refreshes stay in their own PR. Grouped with the rest, one unresolvable peer dependency would block every unrelated bump in the batch. Their window is lockFileMaintenance.schedule above",
       "matchUpdateTypes": ["lockFileMaintenance"],
       "automerge": true
     },
@@ -254,6 +276,13 @@
       "description": "Majors stay manual and get the major label. The dependency dashboard is off, so the open PRs are the only list: search both forges for that label",
       "matchUpdateTypes": ["major"],
       "labels": ["major"]
+    },
+    {
+      "description": "Owner's call: majors of test-only libraries automerge. They only run the test suite, so a major that breaks a test turns its own PR red and waits for a person, and a green one changes nothing that ships. devDependencies only; after the rule above so the major label stays, and manual-merge repos still override it",
+      "matchDepTypes": ["devDependencies"],
+      "matchPackageNames": ["jsdom", "@testing-library/**", "vitest", "@vitest/**"],
+      "matchUpdateTypes": ["major"],
+      "automerge": true
     },
     {
       "description": "No Postgres majors. The CI test databases (go-cicd postgres_image, rust-cicd's service) follow the production CloudNativePG major (pushward-db on 17, cost-analyzer on 16), so their bump moves in the same change as the cluster, by hand. The rule also covers every compose file. A repo that wants its own major PRs opts back in with `enabled: true` on its own postgres-major rule (unraid-stacks, for Forgejo's database)",
