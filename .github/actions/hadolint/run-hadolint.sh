@@ -11,7 +11,7 @@
 set -euo pipefail
 
 # renovate: datasource=github-releases depName=hadolint/hadolint
-HADOLINT_VERSION=v2.15.1
+HADOLINT_VERSION=v2.16.1
 
 dockerfile=${1:?usage: run-hadolint.sh <dockerfile> [<build context>]}
 [ -f "$dockerfile" ] || dockerfile="${2:-.}/$1"
