@@ -313,6 +313,23 @@
       "enabled": false
     },
     {
+      "description": "The app repos take Bazel's version and these workflow files, pinned images included, from a build module they share. A bump in one repo differs from what builds it, and the next render of the files writes it back. forgejo-shared-workflows has files of these names that are its own",
+      "matchFileNames": [
+        ".bazelversion",
+        ".forgejo/workflows/apple.yml",
+        ".forgejo/workflows/farm-gate.yml",
+        ".forgejo/workflows/land.yml",
+        ".forgejo/workflows/try.yml"
+      ],
+      "matchRepositories": ["!mac-lucky/forgejo-shared-workflows"],
+      "enabled": false
+    },
+    {
+      "description": "The same build module pins SwiftTerm with its checksum, so it is raised there and in the apps together",
+      "matchPackageNames": ["migueldeicaza/SwiftTerm"],
+      "enabled": false
+    },
+    {
       "description": "svelte-check cannot typecheck under TypeScript 7 yet; lift once the Svelte toolchain supports it",
       "matchPackageNames": ["typescript"],
       "allowedVersions": "<7.0.0"
